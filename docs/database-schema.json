@@ -1,0 +1,118 @@
+{
+  "database": "SQLite",
+  "entities": {
+    "users": {
+      "description": "Users who may own a project board.",
+      "fields": {
+        "id": { "type": "text", "primaryKey": true },
+        "username": { "type": "text", "required": true, "unique": true },
+        "createdAt": { "type": "text", "required": true }
+      }
+    },
+    "boards": {
+      "description": "A user's project board. The MVP stores at most one board per user.",
+      "fields": {
+        "id": { "type": "text", "primaryKey": true },
+        "userId": {
+          "type": "text",
+          "required": true,
+          "unique": true,
+          "foreignKey": "users.id",
+          "onDelete": "cascade"
+        },
+        "title": { "type": "text", "required": true },
+        "createdAt": { "type": "text", "required": true },
+        "updatedAt": { "type": "text", "required": true }
+      }
+    },
+    "columns": {
+      "description": "Fixed-or-renamable board columns stored in display order.",
+      "fields": {
+        "id": { "type": "text", "primaryKey": true },
+        "boardId": {
+          "type": "text",
+          "required": true,
+          "foreignKey": "boards.id",
+          "onDelete": "cascade"
+        },
+        "title": { "type": "text", "required": true },
+        "position": { "type": "integer", "required": true },
+        "createdAt": { "type": "text", "required": true },
+        "updatedAt": { "type": "text", "required": true }
+      },
+      "constraints": [
+        "UNIQUE(boardId, position)",
+        "UNIQUE(boardId, id)"
+      ]
+    },
+    "cards": {
+      "description": "Cards belonging to columns.",
+      "fields": {
+        "id": { "type": "text", "primaryKey": true },
+        "boardId": {
+          "type": "text",
+          "required": true,
+          "foreignKey": "boards.id",
+          "onDelete": "cascade"
+        },
+        "columnId": {
+          "type": "text",
+          "required": true,
+          "foreignKey": "columns.id",
+          "onDelete": "cascade"
+        },
+        "title": { "type": "text", "required": true },
+        "details": { "type": "text", "required": false },
+        "position": { "type": "integer", "required": true },
+        "createdAt": { "type": "text", "required": true },
+        "updatedAt": { "type": "text", "required": true }
+      },
+      "constraints": [
+        "UNIQUE(columnId, position)",
+        "CHECK(columnId belongs to boardId)"
+      ]
+    },
+    "conversations": {
+      "description": "AI chat conversations for a user's board.",
+      "fields": {
+        "id": { "type": "text", "primaryKey": true },
+        "userId": {
+          "type": "text",
+          "required": true,
+          "foreignKey": "users.id",
+          "onDelete": "cascade"
+        },
+        "boardId": {
+          "type": "text",
+          "required": true,
+          "foreignKey": "boards.id",
+          "onDelete": "cascade"
+        },
+        "createdAt": { "type": "text", "required": true },
+        "updatedAt": { "type": "text", "required": true }
+      }
+    },
+    "messages": {
+      "description": "User and assistant messages in a conversation.",
+      "fields": {
+        "id": { "type": "text", "primaryKey": true },
+        "conversationId": {
+          "type": "text",
+          "required": true,
+          "foreignKey": "conversations.id",
+          "onDelete": "cascade"
+        },
+        "role": { "type": "text", "required": true, "enum": ["user", "assistant"] },
+        "content": { "type": "text", "required": true },
+        "createdAt": { "type": "text", "required": true }
+      }
+    }
+  },
+  "indexes": [
+    { "name": "idx_boards_user_id", "table": "boards", "columns": ["userId"] },
+    { "name": "idx_columns_board_position", "table": "columns", "columns": ["boardId", "position"] },
+    { "name": "idx_cards_column_position", "table": "cards", "columns": ["columnId", "position"] },
+    { "name": "idx_conversations_user_id", "table": "conversations", "columns": ["userId"] },
+    { "name": "idx_messages_conversation_created", "table": "messages", "columns": ["conversationId", "createdAt"] }
+  ]
+}

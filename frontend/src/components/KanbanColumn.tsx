@@ -9,8 +9,10 @@ type KanbanColumnProps = {
   column: Column;
   cards: Card[];
   onRename: (columnId: string, title: string) => void;
-  onAddCard: (columnId: string, title: string, details: string) => void;
+  onAddCard: (columnId: string, title: string, details: string) => Promise<boolean>;
   onDeleteCard: (columnId: string, cardId: string) => void;
+  onEditCard: (cardId: string, title: string, details: string) => Promise<boolean>;
+  disabled?: boolean;
 };
 
 export const KanbanColumn = ({
@@ -19,8 +21,17 @@ export const KanbanColumn = ({
   onRename,
   onAddCard,
   onDeleteCard,
+  onEditCard,
+  disabled = false,
 }: KanbanColumnProps) => {
   const { setNodeRef, isOver } = useDroppable({ id: column.id });
+  const {
+    setNodeRef: setEmptyDropRef,
+    isOver: isEmptyDropOver,
+  } = useDroppable({
+    id: `${column.id}-empty-drop`,
+    disabled: cards.length > 0,
+  });
 
   return (
     <section
@@ -40,8 +51,13 @@ export const KanbanColumn = ({
             </span>
           </div>
           <input
-            value={column.title}
-            onChange={(event) => onRename(column.id, event.target.value)}
+            key={column.title}
+            defaultValue={column.title}
+            onBlur={(event) => {
+              const title = event.currentTarget.value.trim();
+              if (title && title !== column.title) onRename(column.id, title);
+            }}
+            disabled={disabled}
             className="mt-3 w-full bg-transparent font-display text-lg font-semibold text-[var(--navy-dark)] outline-none"
             aria-label="Column title"
           />
@@ -54,17 +70,26 @@ export const KanbanColumn = ({
               key={card.id}
               card={card}
               onDelete={(cardId) => onDeleteCard(column.id, cardId)}
+              onEdit={onEditCard}
+              disabled={disabled}
             />
           ))}
         </SortableContext>
         {cards.length === 0 && (
-          <div className="flex flex-1 items-center justify-center rounded-2xl border border-dashed border-[var(--stroke)] px-3 py-6 text-center text-xs font-semibold uppercase tracking-[0.2em] text-[var(--gray-text)]">
+          <div
+            ref={setEmptyDropRef}
+            className={clsx(
+              "flex flex-1 items-center justify-center rounded-2xl border border-dashed border-[var(--stroke)] px-3 py-6 text-center text-xs font-semibold uppercase tracking-[0.2em] text-[var(--gray-text)]",
+              (isOver || isEmptyDropOver) && "border-[var(--accent-yellow)] bg-[var(--surface)]"
+            )}
+          >
             Drop a card here
           </div>
         )}
       </div>
       <NewCardForm
         onAdd={(title, details) => onAddCard(column.id, title, details)}
+        disabled={disabled}
       />
     </section>
   );

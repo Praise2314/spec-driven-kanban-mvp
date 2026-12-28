@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   DndContext,
   DragOverlay,
@@ -13,11 +13,62 @@ import {
 } from "@dnd-kit/core";
 import { KanbanColumn } from "@/components/KanbanColumn";
 import { KanbanCardPreview } from "@/components/KanbanCardPreview";
-import { createId, initialData, moveCard, type BoardData } from "@/lib/kanban";
+import { moveCard, type BoardData } from "@/lib/kanban";
 
-export const KanbanBoard = () => {
-  const [board, setBoard] = useState<BoardData>(() => initialData);
+type KanbanBoardProps = {
+  onLogout?: () => void;
+};
+
+export const KanbanBoard = ({ onLogout }: KanbanBoardProps) => {
+  const [board, setBoard] = useState<BoardData | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const [mutationError, setMutationError] = useState("");
+  const [isSaving, setIsSaving] = useState(false);
   const [activeCardId, setActiveCardId] = useState<string | null>(null);
+
+  const applyBoard = (nextBoard: BoardData) => setBoard(nextBoard);
+
+  const saveBoardChange = async (
+    url: string,
+    init: RequestInit,
+    previousBoard: BoardData
+  ): Promise<boolean> => {
+    setIsSaving(true);
+    setMutationError("");
+    try {
+      const response = await fetch(url, init);
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      if (response.status !== 204) {
+        applyBoard(await response.json());
+      }
+      return true;
+    } catch {
+      setBoard(previousBoard);
+      setMutationError(
+        "Could not save the change. The previous board state was restored. Please try again."
+      );
+      return false;
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  useEffect(() => {
+    const loadBoard = async () => {
+      try {
+        const response = await fetch("/api/board");
+        if (!response.ok) {
+          throw new Error("Unable to load the board.");
+        }
+        applyBoard(await response.json());
+      } catch (error) {
+        setLoadError(error instanceof Error ? error.message : "Unable to load the board.");
+      }
+    };
+    void loadBoard();
+  }, []);
 
   const sensors = useSensors(
     useSensor(PointerSensor, {
@@ -25,7 +76,7 @@ export const KanbanBoard = () => {
     })
   );
 
-  const cardsById = useMemo(() => board.cards, [board.cards]);
+  const cardsById = useMemo(() => board?.cards ?? {}, [board]);
 
   const handleDragStart = (event: DragStartEvent) => {
     setActiveCardId(event.active.id as string);
@@ -39,57 +90,119 @@ export const KanbanBoard = () => {
       return;
     }
 
-    setBoard((prev) => ({
-      ...prev,
-      columns: moveCard(prev.columns, active.id as string, over.id as string),
-    }));
+    if (!board) return;
+
+    const activeId = active.id as string;
+    const overId = over.id as string;
+    const destinationColumn = board.columns.find(
+      (column) =>
+        column.id === overId ||
+        `${column.id}-empty-drop` === overId ||
+        column.cardIds.includes(overId)
+    );
+    if (!destinationColumn || isSaving) return;
+
+    const previousBoard = board;
+    const targetId = overId === `${destinationColumn.id}-empty-drop`
+      ? destinationColumn.id
+      : overId;
+    const nextColumns = moveCard(board.columns, activeId, targetId);
+    const position =
+      nextColumns.find((column) => column.id === destinationColumn.id)?.cardIds.indexOf(activeId) ??
+      -1;
+    setBoard({ ...board, columns: nextColumns });
+    void saveBoardChange(`/api/board/cards/${activeId}/move`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ columnId: destinationColumn.id, position }),
+    }, previousBoard);
   };
 
   const handleRenameColumn = (columnId: string, title: string) => {
-    setBoard((prev) => ({
-      ...prev,
-      columns: prev.columns.map((column) =>
+    if (!board || isSaving) return;
+    const previousBoard = board;
+    setBoard({
+      ...board,
+      columns: board.columns.map((column) =>
         column.id === columnId ? { ...column, title } : column
       ),
-    }));
+    });
+    void saveBoardChange(`/api/board/columns/${columnId}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title }),
+    }, previousBoard);
   };
 
   const handleAddCard = (columnId: string, title: string, details: string) => {
-    const id = createId("card");
-    setBoard((prev) => ({
-      ...prev,
-      cards: {
-        ...prev.cards,
-        [id]: { id, title, details: details || "No details yet." },
-      },
-      columns: prev.columns.map((column) =>
-        column.id === columnId
-          ? { ...column, cardIds: [...column.cardIds, id] }
-          : column
-      ),
-    }));
+    if (!board || isSaving) return Promise.resolve(false);
+    return saveBoardChange("/api/board/cards", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ columnId, title, details }),
+    }, board);
   };
 
   const handleDeleteCard = (columnId: string, cardId: string) => {
-    setBoard((prev) => {
-      return {
-        ...prev,
-        cards: Object.fromEntries(
-          Object.entries(prev.cards).filter(([id]) => id !== cardId)
-        ),
-        columns: prev.columns.map((column) =>
-          column.id === columnId
-            ? {
-                ...column,
-                cardIds: column.cardIds.filter((id) => id !== cardId),
-              }
-            : column
-        ),
-      };
+    if (!board || isSaving) return;
+    const previousBoard = board;
+    setBoard({
+      ...board,
+      cards: Object.fromEntries(
+        Object.entries(board.cards).filter(([id]) => id !== cardId)
+      ),
+      columns: board.columns.map((column) =>
+        column.id === columnId
+          ? { ...column, cardIds: column.cardIds.filter((id) => id !== cardId) }
+          : column
+      ),
     });
+    void saveBoardChange(
+      `/api/board/cards/${cardId}`,
+      { method: "DELETE" },
+      previousBoard
+    );
+  };
+
+  const handleEditCard = (cardId: string, title: string, details: string) => {
+    if (!board || isSaving) return Promise.resolve(false);
+    const previousBoard = board;
+    setBoard({
+      ...board,
+      cards: {
+        ...board.cards,
+        [cardId]: { id: cardId, title, details },
+      },
+    });
+    return saveBoardChange(`/api/board/cards/${cardId}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title, details }),
+    }, previousBoard);
   };
 
   const activeCard = activeCardId ? cardsById[activeCardId] : null;
+
+  if (!board) {
+    return (
+      <main className="flex min-h-screen items-center justify-center px-6">
+        <div className="rounded-2xl border border-[var(--stroke)] bg-white px-6 py-5 text-center shadow-[var(--shadow)]">
+          <p className="text-sm font-semibold text-[var(--navy-dark)]">
+            {loadError || "Loading board..."}
+          </p>
+          {loadError ? (
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="mt-4 rounded-full bg-[var(--secondary-purple)] px-4 py-2 text-xs font-semibold text-white"
+            >
+              Retry
+            </button>
+          ) : null}
+        </div>
+      </main>
+    );
+  }
 
   return (
     <div className="relative overflow-hidden">
@@ -111,13 +224,24 @@ export const KanbanBoard = () => {
                 and capture quick notes without getting buried in settings.
               </p>
             </div>
-            <div className="rounded-2xl border border-[var(--stroke)] bg-[var(--surface)] px-5 py-4">
-              <p className="text-xs font-semibold uppercase tracking-[0.25em] text-[var(--gray-text)]">
-                Focus
-              </p>
-              <p className="mt-2 text-lg font-semibold text-[var(--primary-blue)]">
-                One board. Five columns. Zero clutter.
-              </p>
+            <div className="flex items-center gap-3">
+              {onLogout ? (
+                <button
+                  type="button"
+                  onClick={onLogout}
+                  className="rounded-full border border-[var(--stroke)] px-4 py-2 text-xs font-semibold uppercase tracking-wide text-[var(--navy-dark)]"
+                >
+                  Log out
+                </button>
+              ) : null}
+              <div className="rounded-2xl border border-[var(--stroke)] bg-[var(--surface)] px-5 py-4">
+                <p className="text-xs font-semibold uppercase tracking-[0.25em] text-[var(--gray-text)]">
+                  Focus
+                </p>
+                <p className="mt-2 text-lg font-semibold text-[var(--primary-blue)]">
+                  One board. Five columns. Zero clutter.
+                </p>
+              </div>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-4">
@@ -133,13 +257,19 @@ export const KanbanBoard = () => {
           </div>
         </header>
 
+        {mutationError ? (
+          <p role="alert" className="rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm font-semibold text-red-800">
+            {mutationError}
+          </p>
+        ) : null}
+
         <DndContext
           sensors={sensors}
           collisionDetection={closestCorners}
           onDragStart={handleDragStart}
           onDragEnd={handleDragEnd}
         >
-          <section className="grid gap-6 lg:grid-cols-5">
+          <section className={`grid gap-6 lg:grid-cols-5 ${isSaving ? "pointer-events-none opacity-70" : ""}`}>
             {board.columns.map((column) => (
               <KanbanColumn
                 key={column.id}
@@ -148,6 +278,8 @@ export const KanbanBoard = () => {
                 onRename={handleRenameColumn}
                 onAddCard={handleAddCard}
                 onDeleteCard={handleDeleteCard}
+                onEditCard={handleEditCard}
+                disabled={isSaving}
               />
             ))}
           </section>
